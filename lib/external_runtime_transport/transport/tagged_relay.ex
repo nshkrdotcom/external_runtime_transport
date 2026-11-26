@@ -3,20 +3,23 @@ defmodule ExternalRuntimeTransport.Transport.TaggedRelay do
 
   use GenServer
 
+  alias ExternalRuntimeTransport.Transport.{Error, LegacySubscribers}
+
   @type event_mapper :: (term() -> [term()])
 
-  @spec start(pid(), reference(), keyword()) :: {:ok, pid()} | {:error, term()}
+  @spec start(pid(), reference() | :legacy, keyword()) :: {:ok, pid()} | {:error, term()}
   def start(target_pid, target_tag, opts)
-      when is_pid(target_pid) and is_reference(target_tag) and is_list(opts) do
+      when is_pid(target_pid) and (is_reference(target_tag) or target_tag == :legacy) and
+             is_list(opts) do
     GenServer.start(__MODULE__, {target_pid, target_tag, opts})
   end
 
-  @spec attach_transport(pid(), pid()) :: :ok
+  @spec attach_transport(pid(), pid()) :: :ok | {:error, {:transport, Error.t()}}
   def attach_transport(relay, transport) when is_pid(relay) and is_pid(transport) do
-    GenServer.cast(relay, {:attach_transport, transport})
+    GenServer.call(relay, {:attach_transport, transport})
   catch
-    :exit, _reason ->
-      :ok
+    :exit, {reason, _call} when reason in [:noproc, :normal] -> :ok
+    :exit, reason -> {:error, {:transport, Error.call_exit(reason)}}
   end
 
   @spec stop(pid()) :: :ok
@@ -44,9 +47,18 @@ defmodule ExternalRuntimeTransport.Transport.TaggedRelay do
   end
 
   @impl GenServer
-  def handle_cast({:attach_transport, transport}, state) when is_pid(transport) do
-    state = maybe_replace_transport_monitor(state, transport)
-    {:noreply, state}
+  def handle_call({:attach_transport, transport}, _from, %{target_tag: :legacy} = state) do
+    case Registry.register(LegacySubscribers, {transport, state.target_pid}, nil) do
+      {:ok, _pid} ->
+        {:reply, :ok, maybe_replace_transport_monitor(state, transport)}
+
+      {:error, {:already_registered, _pid}} ->
+        {:reply, {:error, {:transport, Error.invalid_options(:already_subscribed)}}, state}
+    end
+  end
+
+  def handle_call({:attach_transport, transport}, _from, state) do
+    {:reply, :ok, maybe_replace_transport_monitor(state, transport)}
   end
 
   @impl GenServer
@@ -92,6 +104,10 @@ defmodule ExternalRuntimeTransport.Transport.TaggedRelay do
       events when is_list(events) -> events
       _other -> []
     end
+  end
+
+  defp forward_event(%{target_pid: pid, target_tag: :legacy}, event) do
+    Kernel.send(pid, event)
   end
 
   defp forward_event(%{target_pid: pid, target_tag: tag, public_event_tag: event_tag}, event) do

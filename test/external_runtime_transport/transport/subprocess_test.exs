@@ -225,6 +225,8 @@ defmodule ExternalRuntimeTransport.Transport.SubprocessTest do
 
     monitor = Process.monitor(transport)
     assert :ok = Transport.subscribe(transport, self())
+    assert :ok = Transport.send(transport, "late subscriber\n")
+    assert_receive {:transport_message, "late subscriber"}, 2_000
     assert :ok = Transport.unsubscribe(transport, self())
 
     assert_receive {:DOWN, ^monitor, :process, ^transport, :normal}, 2_000
@@ -309,8 +311,10 @@ defmodule ExternalRuntimeTransport.Transport.SubprocessTest do
     assert_receive {:external_runtime_transport, ^ref, {:message, "out"}}, 2_000
     assert_receive {:stderr_line, "err-two"}, 2_000
 
-    assert {:exit, %ProcessExit{status: :success, code: 0, stderr: "\nerr-two"}} =
-             assert_tagged_event(ref)
+    assert_receive {:external_runtime_transport, ^ref, {:exit, _}} = message, 2_000
+
+    assert {:ok, {:exit, %ProcessExit{status: :success, code: 0, stderr: "\nerr-two"}}} =
+             Transport.extract_event(message, ref)
   end
 
   test "extract_event unwraps legacy transport tuples" do

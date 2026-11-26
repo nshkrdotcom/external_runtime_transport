@@ -20,6 +20,7 @@ defmodule ExternalRuntimeTransport.Transport do
 
   alias ExternalRuntimeTransport.ExecutionSurface.Capabilities
   alias ExternalRuntimeTransport.Transport.Delivery, as: LegacyDelivery
+  alias ExternalRuntimeTransport.Transport.{LegacySubscribers, TaggedRelay}
 
   @typedoc "Opaque transport reference."
   @type t :: pid()
@@ -73,18 +74,33 @@ defmodule ExternalRuntimeTransport.Transport do
 
   @spec start(keyword()) :: {:ok, t()} | {:error, {:transport, Error.t()}}
   def start(opts) when is_list(opts) do
-    opts
-    |> normalize_opts()
-    |> RuntimeTransport.start()
-    |> normalize_transport_result()
+    start_transport(opts, &RuntimeTransport.start/1)
   end
 
   @spec start_link(keyword()) :: {:ok, t()} | {:error, {:transport, Error.t()}}
   def start_link(opts) when is_list(opts) do
-    opts
-    |> normalize_opts()
-    |> RuntimeTransport.start_link()
-    |> normalize_transport_result()
+    start_transport(opts, &RuntimeTransport.start_link/1)
+  end
+
+  defp start_transport(opts, start) do
+    opts = normalize_opts(opts)
+
+    case Keyword.get(opts, :subscriber) do
+      {pid, :legacy} when is_pid(pid) ->
+        start_legacy_transport(opts, pid, start)
+
+      _subscriber ->
+        opts |> start.() |> normalize_transport_result()
+    end
+  end
+
+  defp start_legacy_transport(opts, pid, start) do
+    with_legacy_relay(pid, Keyword.fetch!(opts, :event_tag), fn relay, ref ->
+      with {:ok, transport} <- start.(Keyword.put(opts, :subscriber, {relay, ref})),
+           :ok <- TaggedRelay.attach_transport(relay, transport) do
+        {:ok, transport}
+      end
+    end)
   end
 
   @spec run(Command.t(), keyword()) :: {:ok, RunResult.t()} | {:error, {:transport, Error.t()}}
@@ -101,20 +117,69 @@ defmodule ExternalRuntimeTransport.Transport do
 
   @spec subscribe(t(), pid()) :: :ok | {:error, {:transport, Error.t()}}
   def subscribe(transport, pid) when is_pid(transport) and is_pid(pid),
-    do: normalize_transport_result(RuntimeTransport.subscribe(transport, pid))
+    do: subscribe(transport, pid, :legacy)
 
   @spec subscribe(t(), pid(), subscription_tag()) :: :ok | {:error, {:transport, Error.t()}}
+  def subscribe(transport, pid, :legacy) when is_pid(transport) and is_pid(pid) do
+    unsubscribe(transport, pid)
+
+    %LegacyDelivery{tagged_event_tag: event_tag} = delivery_info(transport)
+    subscribe_legacy(transport, pid, event_tag)
+  end
+
   def subscribe(transport, pid, tag)
-      when is_pid(transport) and is_pid(pid) and (tag == :legacy or is_reference(tag)),
-      do: normalize_transport_result(RuntimeTransport.subscribe(transport, pid, tag))
+      when is_pid(transport) and is_pid(pid) and is_reference(tag) do
+    detach_legacy_subscriber(transport, pid)
+    normalize_transport_result(RuntimeTransport.subscribe(transport, pid, tag))
+  end
 
   def subscribe(_transport, _pid, tag) do
     {:error, {:transport, Error.invalid_options({:invalid_subscriber, tag})}}
   end
 
   @spec unsubscribe(t(), pid()) :: :ok
-  def unsubscribe(transport, pid) when is_pid(transport) and is_pid(pid),
-    do: RuntimeTransport.unsubscribe(transport, pid)
+  def unsubscribe(transport, pid) when is_pid(transport) and is_pid(pid) do
+    detach_legacy_subscriber(transport, pid)
+    RuntimeTransport.unsubscribe(transport, pid)
+  end
+
+  defp subscribe_legacy(transport, pid, event_tag) do
+    with_legacy_relay(pid, event_tag, fn relay, ref ->
+      with :ok <- RuntimeTransport.subscribe(transport, relay, ref) do
+        TaggedRelay.attach_transport(relay, transport)
+      end
+    end)
+  end
+
+  defp detach_legacy_subscriber(transport, pid) do
+    for {relay, _value} <- Registry.lookup(LegacySubscribers, {transport, pid}) do
+      RuntimeTransport.unsubscribe(transport, relay)
+      TaggedRelay.stop(relay)
+    end
+
+    :ok
+  end
+
+  defp with_legacy_relay(pid, event_tag, callback) do
+    ref = make_ref()
+
+    with {:ok, relay} <-
+           TaggedRelay.start(pid, :legacy,
+             core_event_tag: event_tag,
+             core_ref: ref,
+             public_event_tag: event_tag,
+             event_mapper: &[legacy_message(to_legacy_event(&1))]
+           ) do
+      case callback.(relay, ref) do
+        {:error, _} = error ->
+          TaggedRelay.stop(relay)
+          normalize_transport_result(error)
+
+        result ->
+          result
+      end
+    end
+  end
 
   @spec close(t()) :: :ok
   def close(transport) when is_pid(transport), do: RuntimeTransport.close(transport)
@@ -145,6 +210,12 @@ defmodule ExternalRuntimeTransport.Transport do
   end
 
   @spec extract_event(term()) :: {:ok, extracted_event()} | :error
+  def extract_event({:transport_message, value}), do: {:ok, {:message, value}}
+  def extract_event({:transport_data, value}), do: {:ok, {:data, value}}
+  def extract_event({:transport_stderr, value}), do: {:ok, {:stderr, value}}
+  def extract_event({:transport_error, %Error{} = value}), do: {:ok, {:error, value}}
+  def extract_event({:transport_exit, %ProcessExit{} = value}), do: {:ok, {:exit, value}}
+
   def extract_event(message) do
     case RuntimeTransport.extract_event(message) do
       {:ok, event} -> {:ok, to_legacy_event(event)}
@@ -287,6 +358,12 @@ defmodule ExternalRuntimeTransport.Transport do
       delivery: to_legacy_delivery(info.delivery)
     }
   end
+
+  defp legacy_message({:message, value}), do: {:transport_message, value}
+  defp legacy_message({:data, value}), do: {:transport_data, value}
+  defp legacy_message({:stderr, value}), do: {:transport_stderr, value}
+  defp legacy_message({:error, value}), do: {:transport_error, value}
+  defp legacy_message({:exit, value}), do: {:transport_exit, value}
 
   defp to_legacy_event({:error, %RuntimeError{} = error}), do: {:error, to_legacy_error(error)}
 

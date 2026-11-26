@@ -18,7 +18,7 @@ this repo only when you still need the historical published facade.
 ```elixir
 def deps do
   [
-    {:external_runtime_transport, "~> 0.1.0"}
+    {:external_runtime_transport, "~> 0.1.1"}
   ]
 end
 ```

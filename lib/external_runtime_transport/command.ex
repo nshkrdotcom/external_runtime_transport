@@ -121,7 +121,6 @@ defmodule ExternalRuntimeTransport.Command do
 
   defp normalize_env_value(value) when is_binary(value), do: value
   defp normalize_env_value(value) when is_atom(value), do: Atom.to_string(value)
-  defp normalize_env_value(value) when is_boolean(value), do: to_string(value)
   defp normalize_env_value(value) when is_integer(value), do: Integer.to_string(value)
   defp normalize_env_value(value) when is_float(value), do: Float.to_string(value)
 
@@ -165,5 +164,4 @@ defmodule ExternalRuntimeTransport.Command do
   defp normalize_user(user), do: to_string(user)
 
   defp keyword_list?(list) when is_list(list), do: Keyword.keyword?(list)
-  defp keyword_list?(_other), do: false
 end

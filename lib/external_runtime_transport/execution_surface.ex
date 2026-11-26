@@ -137,7 +137,6 @@ defmodule ExternalRuntimeTransport.ExecutionSurface do
          surface_kind when is_atom(surface_kind) <- Keyword.get(attrs, :surface_kind) do
       capabilities(surface_kind)
     else
-      nil -> {:error, {:invalid_execution_surface, opts}}
       {:error, _reason} = error -> error
       _other -> {:error, {:invalid_execution_surface, opts}}
     end

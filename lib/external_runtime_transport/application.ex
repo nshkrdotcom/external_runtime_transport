@@ -6,7 +6,8 @@ defmodule ExternalRuntimeTransport.Application do
   @impl true
   def start(_type, _args) do
     children = [
-      {Task.Supervisor, name: ExternalRuntimeTransport.TaskSupervisor}
+      {Task.Supervisor, name: ExternalRuntimeTransport.TaskSupervisor},
+      {Registry, keys: :unique, name: ExternalRuntimeTransport.Transport.LegacySubscribers}
     ]
 
     Supervisor.start_link(children,

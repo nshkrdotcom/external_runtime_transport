@@ -1,9 +1,11 @@
+if bootstrap = System.get_env("MIX_WORKSPACE_OPS_BOOTSTRAP"), do: Code.require_file(bootstrap)
+
 defmodule ExternalRuntimeTransport.MixProject do
   use Mix.Project
 
   @homepage_url "https://hex.pm/packages/external_runtime_transport"
   @source_url "https://github.com/nshkrdotcom/external_runtime_transport"
-  @version "0.1.0"
+  @version "0.1.1"
 
   def project do
     [
@@ -35,23 +37,20 @@ defmodule ExternalRuntimeTransport.MixProject do
 
   defp deps do
     [
-      execution_plane_dep(),
-      {:erlexec, "~> 2.2"},
-      {:jason, "~> 1.4"},
-      {:ex_doc, "~> 0.40", only: :dev, runtime: false},
-      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
-      {:dialyxir, "~> 1.4", only: :dev, runtime: false}
+      workspace_dep({:execution_plane, "~> 0.3.2"}),
+      workspace_dep({:execution_plane_process, "~> 0.3.3"}),
+      {:erlexec, "~> 2.6.0"},
+      {:jason, "~> 1.4.5"},
+      {:ex_doc, "~> 0.40.5", only: :dev, runtime: false},
+      {:credo, "~> 1.7.19", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4.9", only: :dev, runtime: false}
     ]
   end
 
-  defp execution_plane_dep do
-    path = Path.expand("../execution_plane", __DIR__)
-
-    if File.dir?(path) do
-      {:execution_plane, path: path, override: true}
-    else
-      {:execution_plane, "~> 0.1.0"}
-    end
+  defp workspace_dep(committed) do
+    if function_exported?(MixWorkspaceOpsBootstrap, :dep, 2),
+      do: apply(MixWorkspaceOpsBootstrap, :dep, [committed, __DIR__]),
+      else: committed
   end
 
   defp description do
@@ -76,6 +75,8 @@ defmodule ExternalRuntimeTransport.MixProject do
         "LICENSE",
         "README.md",
         ".formatter.exs",
+        "guides",
+        "examples/README.md",
         "mix.exs"
       ]
     ]
