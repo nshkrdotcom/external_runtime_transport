@@ -22,7 +22,7 @@ compatibility with already-published APIs.
 That includes the minimal local one-shot process substrate that Wave 2 moved
 out of this repo.
 
-New lower-runtime adoption should start in `/home/home/p/g/n/execution_plane`,
+New lower-runtime adoption should start in `execution_plane`,
 not here.
 
 ## What This Package Still Provides

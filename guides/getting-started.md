@@ -10,7 +10,7 @@ Execution Plane owns the moved lower substrate after Waves 2, 6, and 7:
 - the long-lived process transport substrate
 - the active local, SSH, and guest placement implementations
 
-Use `/home/home/p/g/n/execution_plane` for new lower-runtime adoption. Keep
+Use `execution_plane` for new lower-runtime adoption. Keep
 this repo only when you still need the historical published facade.
 
 ## Install
